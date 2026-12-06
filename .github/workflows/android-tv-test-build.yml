@@ -1,0 +1,65 @@
+name: Android TV test build
+
+# Unsigned-key test build (profile mode, debug signing key) for trying the
+# Fire TV / Android TV changes on a device. Profile mode is AOT-compiled like
+# release, so performance is representative; it needs no release keystore.
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - firetv-remote-performance
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    env:
+      GRADLE_OPTS: "-Dorg.gradle.daemon=false -Dkotlin.daemon.jvm.options=-Xmx2048m,-XX:-UseParallelGC"
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: "3.47.1"
+          cache: true
+
+      - name: Install dependencies
+        run: flutter pub get
+
+      - name: Analyze
+        run: flutter analyze --no-fatal-infos --no-fatal-warnings
+
+      - name: Build profile APKs (armeabi-v7a for Fire TV Stick, arm64)
+        run: flutter build apk --profile --split-per-abi --target-platform android-arm,android-arm64
+
+      - name: Collect APKs
+        run: |
+          mkdir -p dist
+          cp build/app/outputs/flutter-apk/app-armeabi-v7a-profile.apk dist/GasTube-tv-armeabi-v7a.apk
+          cp build/app/outputs/flutter-apk/app-arm64-v8a-profile.apk dist/GasTube-tv-arm64-v8a.apk
+          ls -lah dist
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: gastube-tv-apks
+          path: dist/*.apk
+
+      - name: Publish pre-release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="tv-test-${{ github.run_number }}"
+          gh release create "$tag" dist/*.apk \
+            --repo "${{ github.repository }}" \
+            --prerelease \
+            --target "${{ github.sha }}" \
+            --title "TV test build ${{ github.run_number }}" \
+            --notes "Fire TV / Android TV test build from ${{ github.sha }}. Signed with a debug key: uninstall the official GasTube first."
